@@ -1,0 +1,199 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+    }
+
+    environment {
+        AWS_REGION     = 'us-east-1'
+        PROJECT_NAME   = 'cloud-iam-permission-analyzer'
+        ECR_REGISTRY   = credentials('aws-ecr-registry-url')
+        K8S_NAMESPACE  = 'cloud-iam-analyzer'
+        IMAGE_TAG      = "${env.GIT_COMMIT?.take(8) ?: env.BUILD_NUMBER}"
+        BACKEND_IMAGE  = "${ECR_REGISTRY}/${PROJECT_NAME}-backend:${IMAGE_TAG}"
+        FRONTEND_IMAGE = "${ECR_REGISTRY}/${PROJECT_NAME}-frontend:${IMAGE_TAG}"
+    }
+
+    stages {
+        stage('1. Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('2. Install Dependencies') {
+            parallel {
+                stage('Backend Deps') {
+                    steps {
+                        dir('backend') {
+                            sh '''
+                                python3 -m venv .venv
+                                . .venv/bin/activate
+                                pip install --upgrade pip
+                                pip install -r requirements.txt
+                            '''
+                        }
+                    }
+                }
+                stage('Frontend Deps') {
+                    steps {
+                        dir('frontend') {
+                            sh 'npm ci --no-audit --no-fund'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('3. Lint') {
+            parallel {
+                stage('Frontend TypeCheck') {
+                    steps {
+                        dir('frontend') {
+                            sh 'npm run lint'
+                        }
+                    }
+                }
+                stage('Backend Syntax Check') {
+                    steps {
+                        dir('backend') {
+                            sh '. .venv/bin/activate && python -m compileall -q app'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('4. Backend Unit Tests') {
+            steps {
+                dir('backend') {
+                    sh '. .venv/bin/activate && pytest -v --junitxml=junit-backend.xml --cov=app'
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'backend/junit-backend.xml'
+                }
+            }
+        }
+
+        stage('5. Frontend Tests & Build') {
+            steps {
+                dir('frontend') {
+                    sh 'npm run test && npm run build'
+                }
+            }
+        }
+
+        stage('6. Integration Tests') {
+            steps {
+                dir('backend') {
+                    sh '. .venv/bin/activate && pytest tests/test_workflows_aws_ai.py tests/test_auth_rbac.py -v'
+                }
+            }
+        }
+
+        stage('7. Security Scans (SAST)') {
+            steps {
+                dir('backend') {
+                    sh '. .venv/bin/activate && bandit -r app -ll -f json -o bandit-report.json'
+                }
+            }
+        }
+
+        stage('8. Dependency Scans (SCA)') {
+            parallel {
+                stage('pip-audit') {
+                    steps {
+                        dir('backend') {
+                            sh '. .venv/bin/activate && pip-audit -r requirements.txt --strict'
+                        }
+                    }
+                }
+                stage('npm audit') {
+                    steps {
+                        dir('frontend') {
+                            sh 'npm audit --audit-level=high'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('9. Build Docker Images') {
+            steps {
+                sh """
+                    docker build -t ${BACKEND_IMAGE} ./backend
+                    docker build -t ${FRONTEND_IMAGE} ./frontend
+                """
+            }
+        }
+
+        stage('10. Container Vulnerability Scan (Trivy)') {
+            steps {
+                sh """
+                    trivy image --exit-code 1 --severity CRITICAL,HIGH --no-progress ${BACKEND_IMAGE}
+                    trivy image --exit-code 1 --severity CRITICAL,HIGH --no-progress ${FRONTEND_IMAGE}
+                """
+            }
+        }
+
+        stage('11. Push Images to Amazon ECR') {
+            steps {
+                withAWS(region: env.AWS_REGION, credentials: 'aws-deploy-creds') {
+                    sh """
+                        aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                        docker push ${BACKEND_IMAGE}
+                        docker push ${FRONTEND_IMAGE}
+                    """
+                }
+            }
+        }
+
+        stage('12. Deploy to Kubernetes (Helm)') {
+            steps {
+                sh """
+                    helm upgrade --install cloud-iam-analyzer ./infrastructure/helm/cloud-iam-analyzer \
+                        --namespace ${K8S_NAMESPACE} \
+                        --create-namespace \
+                        --values ./infrastructure/helm/cloud-iam-analyzer/values-prod.yaml \
+                        --set backend.image.repository=${ECR_REGISTRY}/${PROJECT_NAME}-backend \
+                        --set backend.image.tag=${IMAGE_TAG} \
+                        --set frontend.image.repository=${ECR_REGISTRY}/${PROJECT_NAME}-frontend \
+                        --set frontend.image.tag=${IMAGE_TAG} \
+                        --atomic --timeout 5m
+                """
+            }
+        }
+
+        stage('13. Health Verification') {
+            steps {
+                sh """
+                    kubectl rollout status deployment/cloud-iam-backend -n ${K8S_NAMESPACE} --timeout=180s
+                    kubectl rollout status deployment/cloud-iam-frontend -n ${K8S_NAMESPACE} --timeout=180s
+                """
+            }
+        }
+
+        stage('14. Rollback Guard Check') {
+            steps {
+                echo 'Deployment succeeded and passed liveness/readiness checks.'
+            }
+        }
+    }
+
+    post {
+        failure {
+            echo 'Pipeline failed. Executing Helm rollback safety hook if release exists...'
+            sh """
+                helm rollback cloud-iam-analyzer -n ${K8S_NAMESPACE} || true
+            """
+        }
+        always {
+            cleanWs()
+        }
+    }
+}

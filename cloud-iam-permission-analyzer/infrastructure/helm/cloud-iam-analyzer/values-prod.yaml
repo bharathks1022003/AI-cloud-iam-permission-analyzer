@@ -1,0 +1,19 @@
+backend:
+  replicaCount: 2
+  image:
+    pullPolicy: Always
+
+frontend:
+  replicaCount: 2
+  image:
+    pullPolicy: Always
+
+config:
+  appEnv: production
+  logLevel: INFO
+  allowedOrigins: "https://iam.example.com"
+  awsSecretsManagerEnabled: "true"
+
+ingress:
+  enabled: true
+  host: iam.example.com

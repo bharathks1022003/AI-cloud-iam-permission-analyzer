@@ -1,0 +1,49 @@
+backend:
+  replicaCount: 2
+  image:
+    repository: cloud-iam-permission-analyzer-backend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+frontend:
+  replicaCount: 2
+  image:
+    repository: cloud-iam-permission-analyzer-frontend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+config:
+  appEnv: production
+  logLevel: INFO
+  allowedOrigins: "https://iam.example.com"
+  awsDefaultRegion: us-east-1
+  awsSecretsManagerEnabled: "true"
+
+existingSecretName: cloud-iam-secrets
+
+ingress:
+  enabled: true
+  className: nginx
+  host: iam.example.com
+  tlsSecretName: cloud-iam-tls
+  clusterIssuer: letsencrypt-prod
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
