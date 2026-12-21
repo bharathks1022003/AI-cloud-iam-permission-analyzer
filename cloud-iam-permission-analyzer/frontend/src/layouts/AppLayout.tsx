@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -77,6 +77,7 @@ export const AppLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Array<{ id: string; title: string; message: string; is_read: boolean }>>([]);
+  const autoScanStarted = useRef(false);
 
   useEffect(() => {
     api
@@ -84,6 +85,26 @@ export const AppLayout: React.FC = () => {
       .then((res) => setNotifications(res.data || []))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!user || autoScanStarted.current || !hasRole('ADMIN', 'SECURITY_ANALYST')) return;
+
+    autoScanStarted.current = true;
+    api
+      .get('/aws/accounts')
+      .then(async (res) => {
+        const connectedAccounts = (res.data || []).filter(
+          (account: { connection_status?: string; role_arn?: string }) => account.connection_status === 'CONNECTED' && account.role_arn,
+        );
+        if (connectedAccounts.length === 0) return;
+
+        await Promise.allSettled(
+          connectedAccounts.map((account: { id: string }) => api.post('/aws/scans', { account_id: account.id })),
+        );
+        window.dispatchEvent(new Event('ciam:aws-scan-complete'));
+      })
+      .catch(() => {});
+  }, [user, hasRole]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 

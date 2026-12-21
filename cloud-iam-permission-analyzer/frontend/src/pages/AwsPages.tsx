@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Cloud, KeyRound, Play, Plus, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { api, extractErrorMessage } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,8 +16,6 @@ export const AwsAccountsPage: React.FC = () => {
   const [connOpen, setConnOpen] = useState<AWSAccount | null>(null);
   const [tplOpen, setTplOpen] = useState(false);
   const [templates, setTemplates] = useState<{ scanner_policy_json: object; trust_policy_json: object; notes: string[] } | null>(null);
-  const autoScanStarted = useRef(false);
-
   const [form, setForm] = useState({ account_name: '', aws_account_id: '', region: 'us-east-1', environment: 'PRODUCTION', description: '', role_arn: '' });
   const [connForm, setConnForm] = useState({ role_arn: '', external_id: '', session_duration_seconds: 900 });
 
@@ -111,24 +109,10 @@ export const AwsAccountsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (loading || autoScanStarted.current || !canScan) return;
-    const connectedAccounts = accounts.filter((account) => account.connection_status === 'CONNECTED' && account.role_arn);
-    if (connectedAccounts.length === 0) return;
-
-    autoScanStarted.current = true;
-    setNotice({ type: 'info', message: `Automatically scanning ${connectedAccounts.length} connected AWS account${connectedAccounts.length === 1 ? '' : 's'}...` });
-    Promise.all(connectedAccounts.map((account) => runScan(account.id, { silent: true, refresh: false }))).then((results) => {
-      const completed = results.filter((result) => result?.status === 'COMPLETED').length;
-      const failed = results.length - completed;
-      setNotice({
-        type: failed ? 'error' : 'success',
-        message: failed
-          ? `Automatic IAM scan finished with ${failed} failed account${failed === 1 ? '' : 's'}.`
-          : `Automatic IAM scan completed for ${completed} account${completed === 1 ? '' : 's'}.`,
-      });
-      load();
-    });
-  }, [accounts, canScan, loading]);
+    const handleScanComplete = () => load();
+    window.addEventListener('ciam:aws-scan-complete', handleScanComplete);
+    return () => window.removeEventListener('ciam:aws-scan-complete', handleScanComplete);
+  }, []);
 
   const remove = async (accountId: string) => {
     try {
@@ -154,7 +138,7 @@ export const AwsAccountsPage: React.FC = () => {
     <div className="space-y-5">
       <PageHeader
         title="AWS Account Management"
-        description="Connect authorized AWS accounts via read-only cross-account IAM roles and STS External ID. Opening this page automatically scans connected accounts."
+        description="Connect authorized AWS accounts via read-only cross-account IAM roles and STS External ID. Opening the dashboard automatically scans connected accounts."
         actions={
           <>
             <button onClick={openTemplates} className="rounded-lg border border-slate-700 bg-navy-850 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyber-cyan/40">
@@ -323,9 +307,20 @@ export const IamUsersPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
+  const loadUsers = useCallback(() => {
+    setLoading(true);
     api.get('/iam/users', { params: search ? { search } : undefined }).then((r) => setUsers(r.data)).finally(() => setLoading(false));
   }, [search]);
+
+  useEffect(() => {
+    void loadUsers();
+  }, [loadUsers]);
+
+  useEffect(() => {
+    const handleScanComplete = () => void loadUsers();
+    window.addEventListener('ciam:aws-scan-complete', handleScanComplete);
+    return () => window.removeEventListener('ciam:aws-scan-complete', handleScanComplete);
+  }, [loadUsers]);
 
   return (
     <div className="space-y-5">
@@ -373,9 +368,20 @@ export const IamRolesPage: React.FC = () => {
   const [selectedTrust, setSelectedTrust] = useState<{ name: string; doc: object } | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const loadRoles = useCallback(() => {
+    setLoading(true);
     api.get('/iam/roles').then((r) => setRoles(r.data)).finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    void loadRoles();
+  }, [loadRoles]);
+
+  useEffect(() => {
+    const handleScanComplete = () => void loadRoles();
+    window.addEventListener('ciam:aws-scan-complete', handleScanComplete);
+    return () => window.removeEventListener('ciam:aws-scan-complete', handleScanComplete);
+  }, [loadRoles]);
 
   return (
     <div className="space-y-5">
