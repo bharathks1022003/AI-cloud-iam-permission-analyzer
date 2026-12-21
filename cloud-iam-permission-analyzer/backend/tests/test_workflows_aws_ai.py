@@ -96,6 +96,32 @@ def test_aws_account_mocked_scan_and_reports(client):
     assert chain.json()["valid"] is True
 
 
+def test_deleted_aws_account_can_be_registered_again(client):
+    admin = register_user(client, "reregister@cloud.com", STRONG_PW, "Re-register Admin", "Cloud Corp")
+    headers = auth_headers(admin["access_token"])
+    payload = {"account_name": "Old Production", "aws_account_id": "123456789012", "region": "us-east-1"}
+
+    first = client.post("/api/v1/aws/accounts", headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+    account_id = first.json()["id"]
+
+    removed = client.delete(f"/api/v1/aws/accounts/{account_id}", headers=headers)
+    assert removed.status_code == 200, removed.text
+
+    restored = client.post(
+        "/api/v1/aws/accounts",
+        headers=headers,
+        json={**payload, "account_name": "New Production"},
+    )
+    assert restored.status_code == 201, restored.text
+    assert restored.json()["id"] == account_id
+    assert restored.json()["account_name"] == "New Production"
+
+    accounts = client.get("/api/v1/aws/accounts", headers=headers)
+    assert accounts.status_code == 200
+    assert len(accounts.json()) == 1
+
+
 def test_access_approval_separation_of_duties_and_dry_run_provisioning(client):
     admin = register_user(client, "approver@sod.com", STRONG_PW, "Admin Approver", "SoD Corp")
     emp = register_user(client, "requester@sod.com", STRONG_PW, "Emp Requester", "SoD Corp")

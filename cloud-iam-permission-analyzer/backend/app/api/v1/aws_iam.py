@@ -99,6 +99,52 @@ def create_aws_account(
     )
     if existing:
         raise ConflictError("This AWS account ID is already registered in your organization.")
+
+    # Account removal is soft-delete based, while the database keeps a unique
+    # tenant/account constraint. Restore a previously removed record instead
+    # of inserting a duplicate row and turning re-registration into a 500.
+    previously_deleted = db.scalar(
+        select(AWSAccount).where(
+            AWSAccount.tenant_id == auth.tenant_id,
+            AWSAccount.aws_account_id == acct_id,
+            AWSAccount.deleted_at.is_not(None),
+        )
+    )
+    if previously_deleted:
+        previously_deleted.deleted_at = None
+        previously_deleted.account_name = payload.account_name.strip()
+        previously_deleted.region = region
+        previously_deleted.environment = payload.environment
+        previously_deleted.description = payload.description
+        previously_deleted.connection_status = "DISCONNECTED"
+        if previously_deleted.connection:
+            previously_deleted.connection.status = "DISCONNECTED"
+            previously_deleted.connection.external_id_encrypted = None
+            previously_deleted.connection.secret_ref = None
+            previously_deleted.connection.last_verified_at = None
+            previously_deleted.connection.last_error = None
+        record_audit_event(
+            db,
+            tenant_id=auth.tenant_id,
+            actor_user_id=auth.user.id,
+            actor_email=auth.user.email,
+            action="AWS_ACCOUNT_RE_REGISTERED",
+            resource_type="aws_account",
+            resource_id=previously_deleted.id,
+            ip_address=auth.ip_address,
+            details={"aws_account_id": acct_id, "region": region, "environment": payload.environment},
+        )
+        db.commit()
+        db.refresh(previously_deleted)
+        return {
+            "id": previously_deleted.id,
+            "account_name": previously_deleted.account_name,
+            "aws_account_id": previously_deleted.aws_account_id,
+            "region": previously_deleted.region,
+            "environment": previously_deleted.environment,
+            "connection_status": previously_deleted.connection_status,
+        }
+
     account = AWSAccount(
         tenant_id=auth.tenant_id,
         account_name=payload.account_name.strip(),

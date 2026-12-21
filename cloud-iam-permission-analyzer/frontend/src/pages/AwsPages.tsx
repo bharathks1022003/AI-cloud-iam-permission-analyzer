@@ -17,7 +17,7 @@ export const AwsAccountsPage: React.FC = () => {
   const [tplOpen, setTplOpen] = useState(false);
   const [templates, setTemplates] = useState<{ scanner_policy_json: object; trust_policy_json: object; notes: string[] } | null>(null);
 
-  const [form, setForm] = useState({ account_name: '', aws_account_id: '', region: 'us-east-1', environment: 'PRODUCTION', description: '' });
+  const [form, setForm] = useState({ account_name: '', aws_account_id: '', region: 'us-east-1', environment: 'PRODUCTION', description: '', role_arn: '' });
   const [connForm, setConnForm] = useState({ role_arn: '', external_id: '', session_duration_seconds: 900 });
 
   const load = () => {
@@ -33,11 +33,26 @@ export const AwsAccountsPage: React.FC = () => {
 
   const createAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    const roleArn = form.role_arn.trim();
+    if (roleArn && !/^arn:(aws|aws-cn|aws-us-gov):iam::\d{12}:role\/[A-Za-z0-9+=,.@_/\\-]+$/.test(roleArn)) {
+      setNotice({ type: 'error', message: 'Enter a valid IAM role ARN. User ARNs ending in :user/<name> cannot be used for this connection.' });
+      return;
+    }
     try {
-      await api.post('/aws/accounts', form);
+      const { role_arn: _roleArn, ...accountForm } = form;
+      const res = await api.post('/aws/accounts', accountForm);
+      const createdAccount: AWSAccount = {
+        ...res.data,
+        role_arn: roleArn || `arn:aws:iam::${res.data.aws_account_id}:role/CloudIAMAnalyzerReadOnlyRole`,
+        last_successful_scan_at: null,
+        last_verified_at: null,
+        last_error: null,
+      };
       setAddOpen(false);
-      setForm({ account_name: '', aws_account_id: '', region: 'us-east-1', environment: 'PRODUCTION', description: '' });
-      setNotice({ type: 'success', message: 'AWS account registered. Configure a read-only cross-account role next.' });
+      setForm({ account_name: '', aws_account_id: '', region: 'us-east-1', environment: 'PRODUCTION', description: '', role_arn: '' });
+      setConnForm({ role_arn: createdAccount.role_arn || '', external_id: '', session_duration_seconds: 900 });
+      setConnOpen(createdAccount);
+      setNotice({ type: 'success', message: 'AWS account registered. Confirm the role ARN and enter the External ID.' });
       load();
     } catch (err) {
       setNotice({ type: 'error', message: extractErrorMessage(err) });
@@ -221,6 +236,16 @@ export const AwsAccountsPage: React.FC = () => {
               <option value="SANDBOX">SANDBOX</option>
               <option value="SECURITY">SECURITY</option>
             </select>
+          </div>
+          <div>
+            <label className="label-cyber">Read-Only Role ARN (optional)</label>
+            <input
+              className="input-cyber font-mono text-xs"
+              value={form.role_arn}
+              onChange={(e) => setForm({ ...form, role_arn: e.target.value })}
+              placeholder="arn:aws:iam::123456789012:role/CloudIAMAnalyzerReadOnlyRole"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">Enter an IAM role ARN, not a user ARN. You will enter the External ID in the next step.</p>
           </div>
           <button type="submit" className="neon-btn w-full rounded-xl py-2.5 text-sm font-bold text-navy-950">Register Account</button>
         </form>
