@@ -448,6 +448,7 @@ def run_iam_scan(
     db.add(job)
     db.flush()
 
+    stale_users_removed = 0
     try:
         ext_id = retrieve_connection_external_id(conn.external_id_encrypted, conn.secret_ref)
         snapshot = scan_aws_account_iam(
@@ -457,7 +458,15 @@ def run_iam_scan(
             session_duration_seconds=conn.session_duration_seconds,
             include_aws_managed=payload.include_aws_managed,
         )
-        # Upsert Users
+        # Reconcile and upsert Users. A successful full snapshot is authoritative;
+        # rows missing from AWS are stale dashboard inventory and must be removed.
+        snapshot_user_arns = {u["arn"] for u in snapshot["users"]}
+        existing_users = db.scalars(select(IAMUser).where(IAMUser.account_id == account.id)).all()
+        for existing_user in existing_users:
+            if existing_user.arn not in snapshot_user_arns:
+                db.delete(existing_user)
+                stale_users_removed += 1
+
         for u in snapshot["users"]:
             row = db.scalar(select(IAMUser).where(IAMUser.account_id == account.id, IAMUser.arn == u["arn"]))
             if row is None:
@@ -634,7 +643,12 @@ def run_iam_scan(
         resource_id=job.id,
         outcome=outcome,
         ip_address=auth.ip_address,
-        details={"aws_account_id": account.aws_account_id, "status": job.status, "findings_created": job.findings_created},
+        details={
+            "aws_account_id": account.aws_account_id,
+            "status": job.status,
+            "findings_created": job.findings_created,
+            "stale_iam_users_removed": stale_users_removed,
+        },
     )
     db.commit()
     db.refresh(job)
@@ -645,6 +659,7 @@ def run_iam_scan(
         "policies_scanned": job.policies_scanned,
         "findings_created": job.findings_created,
         "overall_risk_score": job.overall_risk_score,
+        "stale_iam_users_removed": stale_users_removed,
         "error_message": job.error_message,
     }
 

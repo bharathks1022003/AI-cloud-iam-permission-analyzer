@@ -72,6 +72,16 @@ def test_aws_account_mocked_scan_and_reports(client):
     assert scan_resp.json()["status"] == "COMPLETED"
     assert scan_resp.json()["findings_created"] >= 1
 
+    # A later authoritative snapshot removes an IAM user that was deleted in AWS.
+    empty_snapshot = {**fake_snapshot, "users": [], "policies": []}
+    with patch("app.api.v1.aws_iam.scan_aws_account_iam", return_value=empty_snapshot):
+        refresh_resp = client.post("/api/v1/aws/scans", headers=headers, json={"account_id": account_id})
+    assert refresh_resp.status_code == 201
+    assert refresh_resp.json()["stale_iam_users_removed"] == 1
+    inventory = client.get("/api/v1/iam/users", headers=headers)
+    assert inventory.status_code == 200
+    assert inventory.json() == []
+
     # Verify findings populated
     findings = client.get("/api/v1/findings", headers=headers)
     assert findings.status_code == 200

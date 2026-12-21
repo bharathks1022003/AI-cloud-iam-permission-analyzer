@@ -96,7 +96,11 @@ export const AwsAccountsPage: React.FC = () => {
     try {
       const res = await api.post('/aws/scans', { account_id: accountId });
       if (!silent && res.data.status === 'COMPLETED') {
-        setNotice({ type: 'success', message: `Scan completed: ${res.data.policies_scanned} policies analyzed, ${res.data.findings_created} new findings.` });
+        const removedUsers = res.data.stale_iam_users_removed || 0;
+        setNotice({
+          type: 'success',
+          message: `Scan completed: ${res.data.policies_scanned} policies analyzed, ${res.data.findings_created} new findings${removedUsers ? `, ${removedUsers} deleted IAM user${removedUsers === 1 ? '' : 's'} removed from inventory` : ''}.`,
+        });
       } else if (!silent) {
         setNotice({ type: 'error', message: res.data.error_message || 'Scan failed.' });
       }
