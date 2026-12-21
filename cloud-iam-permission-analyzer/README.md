@@ -75,6 +75,7 @@ npm run build
 - [Security & OWASP ASI01-ASI10](docs/security.md)
 - [API Reference](docs/api.md)
 - [Deployment (Docker, K8s, Helm, Jenkins, Ansible, HTTPS)](docs/deployment.md)
+- [Production Hosting Runbook (fast repeatable hosting and updates)](docs/production-hosting-runbook.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [User Guide](docs/user-guide.md)
 

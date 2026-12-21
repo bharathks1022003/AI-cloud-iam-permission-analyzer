@@ -40,3 +40,16 @@ Configure Jenkins credentials `aws-ecr-registry-url` and `aws-deploy-creds`, and
    ```
 3. Uncomment the TLS `443` server block in `nginx/nginx.conf` and reload Nginx (`nginx -t && systemctl reload nginx`).
 4. On AWS ALB / EKS Ingress, attach an ACM certificate or cert-manager `ClusterIssuer`.
+
+## 7. Current production hosting path
+
+The current production deployment uses a private EC2 application host with Docker Compose, ECR images, private RDS PostgreSQL, an internet-facing ALB, WAF, Route 53, ACM, Secrets Manager, and SSM administration. Jenkins runs on a separate private EC2 instance and is accessed through SSM port forwarding; port 8080 is not exposed publicly.
+
+For the repeatable update, including the current automatic IAM scan and stale-user reconciliation, use [the Production Hosting Runbook](production-hosting-runbook.md). It contains the exact PowerShell SSM command, Jenkins parameters, health checks, rollback procedure, and safe termination checklist.
+
+The current application behavior is:
+
+- Connected AWS accounts are scanned automatically when an authenticated dashboard session opens.
+- IAM Users and IAM Roles pages refresh after the scan completes.
+- Deleted AWS IAM users are removed from the dashboard after a successful full scan.
+- A failed STS scan preserves existing inventory instead of deleting it.
